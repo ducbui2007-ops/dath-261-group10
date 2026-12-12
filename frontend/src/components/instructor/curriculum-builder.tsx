@@ -17,6 +17,7 @@ interface CurriculumBuilderProps {
   chapters: Chapter[];
   onChange: (chapters: Chapter[]) => void;
   materials: MaterialDrafts;
+  getSavedLessonId: (lessonId: string) => string | undefined;
   onMaterialChange: (lessonId: string, material: MaterialDraft) => void;
   quizzes: InstructorQuizDraft[];
   renderQuizzes: (placement: QuizPlacement) => React.ReactNode;
@@ -24,7 +25,6 @@ interface CurriculumBuilderProps {
   onAssignmentChange: (lessonId: string, draft: AssignmentDraft | undefined) => void;
   onAssignmentDirtyChange: (dirty: boolean) => void;
   errors?: Record<string, string>;
-  materialErrors?: Record<string, string>;
   disabled?: boolean;
 }
 
@@ -49,7 +49,7 @@ function moveItem<T>(items: T[], index: number, direction: -1 | 1): T[] {
   return result;
 }
 
-export function CurriculumBuilder({ chapters, onChange, materials, onMaterialChange, quizzes, renderQuizzes, assignments, onAssignmentChange, onAssignmentDirtyChange, errors = {}, materialErrors = {}, disabled = false }: CurriculumBuilderProps) {
+export function CurriculumBuilder({ chapters, onChange, materials, getSavedLessonId, onMaterialChange, quizzes, renderQuizzes, assignments, onAssignmentChange, onAssignmentDirtyChange, errors = {}, disabled = false }: CurriculumBuilderProps) {
   const [pendingDeletion, setPendingDeletion] = React.useState<PendingDeletion | null>(null);
   const dialogRef = React.useRef<HTMLDialogElement>(null);
   const cancelRef = React.useRef<HTMLButtonElement>(null);
@@ -170,9 +170,10 @@ export function CurriculumBuilder({ chapters, onChange, materials, onMaterialCha
                           <MaterialUploader
                             lessonId={lesson.id}
                             value={materials[lesson.id] ?? EMPTY_MATERIAL}
+                            savedLessonId={getSavedLessonId(lesson.id)}
                             onChange={(material) => onMaterialChange(lesson.id, material)}
-                            error={materialErrors[lesson.id]}
                             disabled={disabled}
+                            readOnly
                           />
                         </div>
                         {renderQuizzes({ kind: "lesson", chapterId: chapter.id, lessonId: lesson.id })}

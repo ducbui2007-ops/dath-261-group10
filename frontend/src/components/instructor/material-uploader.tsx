@@ -4,6 +4,7 @@ import * as React from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { getLessonById, type BackendLessonMaterial } from "@/lib/api/courses";
 import {
   ACCEPTED_MATERIAL_FILES,
   EMPTY_MATERIAL,
@@ -11,6 +12,7 @@ import {
   createMaterialDraft,
   createUrlDraft,
   formatFileSize,
+  getMaterialContentUrl,
   getAllowedMaterialTypes,
   hasMaterialContent,
   isSameFileSelection,
@@ -27,6 +29,8 @@ interface MaterialUploaderProps {
   onChange: (draft: MaterialDraft) => void;
   error?: string;
   disabled?: boolean;
+  readOnly?: boolean;
+  savedLessonId?: string;
 }
 
 const METHODS: { value: Exclude<MaterialMethod, "empty">; label: string }[] = [
@@ -46,7 +50,50 @@ type PendingAction =
   | { kind: "removeMaterial" }
   | { kind: "replaceFile"; candidate: UploadDraft };
 
-export function MaterialUploader({ lessonId, value, onChange, error, disabled = false }: MaterialUploaderProps) {
+function SavedMaterials({ lessonId }: { lessonId: string }) {
+  const [materials, setMaterials] = React.useState<BackendLessonMaterial[]>();
+  const [loading, setLoading] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
+
+  async function load() {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const { data } = await getLessonById(lessonId);
+      if (!Array.isArray(data.materials)) throw new Error("Invalid material list.");
+      setMaterials(data.materials);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  if (!materials) return (
+    <div className="space-y-2">
+      {failed && <p role="alert" className="text-sm text-destructive">Could not load saved materials.</p>}
+      <Button type="button" variant="outline" size="sm" disabled={loading} onClick={load}>
+        {loading ? "Loading materials…" : failed ? "Retry" : "View saved materials"}
+      </Button>
+    </div>
+  );
+
+  return materials.length ? (
+    <ul aria-label="Saved learning materials" className="list-disc space-y-1 ps-5 text-sm">
+      {materials.map(({ id, fileUrl, type }, index) => (
+        <li key={id}>
+          {/^(https?:\/\/|\/(?![\/\\]))/i.test(fileUrl) ? (
+            <a href={fileUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline">
+              Open {type} material {index + 1}
+            </a>
+          ) : <span className="text-muted-foreground">{type} material {index + 1} · link unavailable</span>}
+        </li>
+      ))}
+    </ul>
+  ) : <p className="text-sm text-muted-foreground">No saved materials.</p>;
+}
+
+export function MaterialUploader({ lessonId, value, onChange, error, disabled = false, readOnly = false, savedLessonId }: MaterialUploaderProps) {
   const [fileError, setFileError] = React.useState("");
   const [isDragging, setIsDragging] = React.useState(false);
   const [isCheckingFile, setIsCheckingFile] = React.useState(false);
@@ -62,10 +109,11 @@ export function MaterialUploader({ lessonId, value, onChange, error, disabled = 
   const pendingValueRef = React.useRef(value);
   const disabledRef = React.useRef(disabled);
   valueRef.current = value;
-  disabledRef.current = disabled;
+  disabledRef.current = disabled || readOnly;
   const id = `material-${lessonId}`;
-  const message = fileError || error || validateMaterial(value);
-  const controlsDisabled = disabled || isCheckingFile;
+  const message = readOnly ? undefined : fileError || error || validateMaterial(value);
+  const controlsDisabled = disabled || readOnly || isCheckingFile;
+  const materialUrl = readOnly ? getMaterialContentUrl(value) : undefined;
   const typedMaterial = value.method === "upload" || value.method === "url" ? value : null;
   const showType = typedMaterial && (typedMaterial.method === "upload" ? Boolean(typedMaterial.file) : Boolean(typedMaterial.url.trim()));
   const allowedTypes = getAllowedMaterialTypes(value);
@@ -166,7 +214,9 @@ export function MaterialUploader({ lessonId, value, onChange, error, disabled = 
         ))}
       </div>
 
-      {value.method === "empty" && (
+      {readOnly && <p className="text-sm text-muted-foreground">Saving learning materials is currently unavailable</p>}
+      {readOnly && savedLessonId && <SavedMaterials key={savedLessonId} lessonId={savedLessonId} />}
+      {!readOnly && value.method === "empty" && (
         <p className="material-uploader__empty_01 text-xs text-muted-foreground">Optional. Add one file, a URL, or plain text to this lesson.</p>
       )}
 
@@ -189,7 +239,7 @@ export function MaterialUploader({ lessonId, value, onChange, error, disabled = 
             }}
             className={cn("material-uploader__drop-zone_01 space-y-2 rounded-lg border border-dashed border-border p-3", isDragging && !controlsDisabled && "border-primary bg-primary/5")}>
             <p id={`${id}-file-help`} className="material-uploader__file-help_01 text-xs text-muted-foreground">
-              MP4, WebM, PDF, PPT, PPTX, DOC or DOCX. Drop one file here, or choose it from your device.
+              {readOnly ? "File selection is unavailable." : "MP4, WebM, PDF, PPT, PPTX, DOC or DOCX. Drop one file here, or choose it from your device."}
             </p>
             <Button type="button" variant="outline" size="sm" disabled={controlsDisabled} onClick={(event) => {
               triggerRef.current = event.currentTarget;
@@ -213,10 +263,12 @@ export function MaterialUploader({ lessonId, value, onChange, error, disabled = 
           <label htmlFor={`${id}-url`} className="material-uploader__label_01 block text-sm font-medium">Material URL</label>
           <Input id={`${id}-url`} type="url" value={value.url} disabled={controlsDisabled} placeholder="https://example.com/lesson.pdf"
             onChange={(event) => onChange(createUrlDraft(event.target.value))} aria-invalid={Boolean(message)}
-            aria-describedby={`${id}-url-help${message ? ` ${id}-error` : ""}`} className="material-uploader__url-input_01" />
-          <p id={`${id}-url-help`} className="material-uploader__url-help_01 text-xs text-muted-foreground">
-            Use an HTTP or HTTPS URL. The remote URL is not verified; no content is fetched.
-          </p>
+            aria-describedby={readOnly ? undefined : `${id}-url-help${message ? ` ${id}-error` : ""}`} className="material-uploader__url-input_01" />
+          {materialUrl
+            ? <a href={materialUrl} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">Open learning material</a>
+            : !readOnly && <p id={`${id}-url-help`} className="material-uploader__url-help_01 text-xs text-muted-foreground">
+              Use an HTTP or HTTPS URL. The remote URL is not verified; no content is fetched.
+            </p>}
         </div>
       )}
 
@@ -282,7 +334,7 @@ export function MaterialUploader({ lessonId, value, onChange, error, disabled = 
         <div className="material-uploader__dialog-actions_01 mt-6 flex flex-col gap-3 sm:flex-row">
           <Button ref={cancelRef} type="button" variant="outline" onClick={() => setPendingAction(null)}
             className="material-uploader__cancel_01">Cancel</Button>
-          <Button type="button" variant="destructive" disabled={disabled} onClick={() => {
+          <Button type="button" variant="destructive" disabled={controlsDisabled} onClick={() => {
             if (!pendingAction || pendingValueRef.current !== valueRef.current) return;
             const next = pendingAction.kind === "methodSwitch" ? createMaterialDraft(pendingAction.method)
               : pendingAction.kind === "replaceFile" ? pendingAction.candidate : EMPTY_MATERIAL;

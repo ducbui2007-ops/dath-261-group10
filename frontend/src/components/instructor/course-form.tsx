@@ -19,13 +19,12 @@ import {
   hydrateMaterials,
   materialDraftsEqual,
   pruneMaterials,
-  validateMaterial,
   type MaterialDraft,
   type MaterialDrafts,
 } from "@/lib/instructor-material";
 import { deleteInstructorCourse, setCoursePublication } from "@/lib/api/instructor-courses";
 import { saveCourse, type CourseWrite } from "./course-data";
-import { createBuilderJournal, curriculumFields, saveCurriculum, type SaveStep } from "./builder-curriculum";
+import { createBuilderJournal, curriculumFields, saveCurriculum, serverId, type SaveStep } from "./builder-curriculum";
 import { savedQuizDrafts, type BuilderAssessments } from "./builder-assessment-data";
 import { rememberAssessments, saveBuilderAssessments } from "./builder-assessment-save";
 import { cloneQuizDraft, createQuizDraft, describeQuizPlacement, pruneQuizDrafts, validateQuizDraft, type InstructorQuizDraft, type QuizPlacement } from "@/lib/instructor-quiz";
@@ -104,7 +103,6 @@ export function CourseForm(props: CourseFormProps) {
   const [pendingQuizRemoval, setPendingQuizRemoval] = React.useState<InstructorQuizDraft | null>(null);
   const [errors, setErrors] = React.useState<FormErrors>({});
   const [curriculumErrors, setCurriculumErrors] = React.useState<Record<string, string>>({});
-  const [materialErrors, setMaterialErrors] = React.useState<Record<string, string>>({});
   const [preview, setPreview] = React.useState<CoursePreview | null>(null);
   const [pendingHref, setPendingHref] = React.useState<string | null>(null);
   const [isResetPending, setIsResetPending] = React.useState(false);
@@ -203,11 +201,6 @@ export function CourseForm(props: CourseFormProps) {
         contentUrl: getMaterialContentUrl(material),
       } : lesson),
     })));
-    setMaterialErrors((previous) => {
-      const next = { ...previous };
-      delete next[lessonId];
-      return next;
-    });
     setPreview(null);
   };
 
@@ -223,7 +216,6 @@ export function CourseForm(props: CourseFormProps) {
     setQuizEditorDirty(false);
     setErrors({});
     setCurriculumErrors({});
-    setMaterialErrors({});
     setPreview(null);
   };
   const review = (event: React.FormEvent<HTMLFormElement>) => {
@@ -237,7 +229,6 @@ export function CourseForm(props: CourseFormProps) {
       }
     }
     const nextCurriculumErrors: Record<string, string> = {};
-    const nextMaterialErrors: Record<string, string> = {};
     let invalidCurriculumField: string | undefined;
     if (mode === "edit") {
       for (const chapter of chapters) {
@@ -250,16 +241,11 @@ export function CourseForm(props: CourseFormProps) {
             nextCurriculumErrors[lesson.id] = "Enter a lesson title.";
             invalidCurriculumField ??= `curriculum-lesson-${lesson.id}`;
           }
-          const materialError = validateMaterial(materials[lesson.id] ?? EMPTY_MATERIAL);
-          if (materialError) {
-            nextMaterialErrors[lesson.id] = materialError;
-          }
         }
       }
     }
     setErrors(nextErrors);
     setCurriculumErrors(nextCurriculumErrors);
-    setMaterialErrors(nextMaterialErrors);
     const invalidField = FIELDS.find(([name]) => nextErrors[name]);
     if (invalidField) {
       document.getElementById(`course-${invalidField[0]}`)?.focus();
@@ -406,7 +392,8 @@ export function CourseForm(props: CourseFormProps) {
     function syncView() {
       const url = new URL(location.href);
       const id = url.searchParams.get("quiz");
-      const quiz = quizzes.find(item => item.id === id) ?? (openedQuiz.current?.id === id ? openedQuiz.current : null);
+      const draft = quizzes.find(item => item.id === id) ?? (openedQuiz.current?.id === id ? openedQuiz.current : null);
+      const quiz = draft?.placement.kind === "lesson" ? draft : null;
       if (!id && editingQuiz && quizEditorDirty && !leavingQuiz.current && !window.confirm("Leave and discard unsaved changes?")) {
         history.forward();
         return;
@@ -464,7 +451,7 @@ export function CourseForm(props: CourseFormProps) {
       quizzes={quizzes}
       disabled={!isReady}
       onAdd={(target, trigger) => {
-        if (props.mode === "edit") openQuizEditor(createQuizDraft(props.courseId, target), trigger);
+        if (props.mode === "edit" && target.kind === "lesson") openQuizEditor(createQuizDraft(props.courseId, target), trigger);
       }}
       onEdit={openQuizEditor}
       onRemove={(quiz, trigger) => { quizTriggerRef.current = trigger; setPendingQuizRemoval(quiz); }}
@@ -491,7 +478,6 @@ export function CourseForm(props: CourseFormProps) {
           </h1>
           {mode === "edit" && <p className="course-form__notice_01 text-sm text-muted-foreground">
             Save Course Changes saves chapters, lessons, lesson quizzes and file assignments with rubrics.
-            Learning materials, quiz availability and grading method, and quizzes attached directly to courses or chapters remain local drafts.
           </p>}
           {savedMessage && <p role="status" className="text-sm">{savedMessage}</p>}
           {!!saveProgress.length && <ul aria-label="Confirmed saves" className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
@@ -572,7 +558,8 @@ export function CourseForm(props: CourseFormProps) {
                       onChange={(event) => {
                         allowLeaveRef.current = false;
                         if (event.target.checked) {
-                          const incomplete = quizzes.find(quiz => Object.keys(validateQuizDraft(quiz)).length > 0);
+                          const incomplete = quizzes.find((quiz) => quiz.placement.kind === "lesson" &&
+                            Object.keys(validateQuizDraft(quiz, { includeLocalSettings: false })).length > 0);
                           if (incomplete) {
                             window.alert(`Complete “${incomplete.title || "Untitled quiz"}” before publishing the course.`);
                             return;
@@ -597,6 +584,10 @@ export function CourseForm(props: CourseFormProps) {
                 <CurriculumBuilder
                   chapters={chapters}
                   materials={materials}
+                  getSavedLessonId={(id) => {
+                    const savedId = serverId(journal, id);
+                    return journal.known.has(savedId) ? savedId : undefined;
+                  }}
                   onMaterialChange={changeMaterial}
                   quizzes={quizzes}
                   renderQuizzes={renderQuizzes}
@@ -613,7 +604,6 @@ export function CourseForm(props: CourseFormProps) {
                     setPreview(null);
                   }}
                   errors={curriculumErrors}
-                  materialErrors={materialErrors}
                   disabled={!isReady}
                   onChange={(nextChapters) => {
                     allowLeaveRef.current = false;
@@ -622,7 +612,6 @@ export function CourseForm(props: CourseFormProps) {
                     setQuizzes((previous) => pruneQuizDrafts(previous, nextChapters));
                     setAssignments((previous) => pruneAssignmentDrafts(previous, nextChapters));
                     setCurriculumErrors({});
-                    setMaterialErrors({});
                     setPreview(null);
                   }}
                 />
@@ -701,7 +690,7 @@ export function CourseForm(props: CourseFormProps) {
                                   <li key={lesson.id} className="course-form__preview-lesson_01 space-y-2 rounded-lg bg-muted/30 p-3 text-sm">
                                     <div className="course-form__lesson-heading_01 flex flex-wrap items-center justify-between gap-2">
                                       <span className="course-form__lesson-title_01 min-w-0 break-words">{chapter.order}.{lesson.order} {lesson.title}</span>
-                                      <Badge variant="outline" className="course-form__lesson-type_01 capitalize">{getMaterialType(material) ?? "Empty draft"}</Badge>
+                                      {hasMaterialContent(material) && <Badge variant="outline" className="course-form__lesson-type_01 capitalize">{getMaterialType(material) ?? "Local draft"}</Badge>}
                                     </div>
                                     {preview.assignments?.[lesson.id] && (
                                       <p className="course-form__assignment-preview_01 break-words text-sm">
@@ -709,7 +698,7 @@ export function CourseForm(props: CourseFormProps) {
                                       </p>
                                     )}
                                     {!hasMaterialContent(material) ? (
-                                      <p className="course-form__material-empty_01 text-muted-foreground">No material attached. This lesson is a valid draft.</p>
+                                      null
                                     ) : material.method === "upload" && material.file ? (
                                       <div className="course-form__material-file_01 space-y-1">
                                         <p className="course-form__material-name_01 break-all">{material.file.name}</p>

@@ -194,7 +194,11 @@ export function validateQuestionDraft(question: Omit<QuestionDraft, "id">): Quiz
   return errors;
 }
 
-export function validateQuizDraft(draft: InstructorQuizDraft): QuizErrors {
+interface QuizValidationOptions {
+  includeLocalSettings?: boolean;
+}
+
+export function validateQuizDraft(draft: InstructorQuizDraft, { includeLocalSettings = true }: QuizValidationOptions = {}): QuizErrors {
   const errors: QuizErrors = {};
   const settings = draft.settings;
   if (!draft.title.trim()) errors["quiz-title"] = "Enter a quiz title.";
@@ -204,12 +208,14 @@ export function validateQuizDraft(draft: InstructorQuizDraft): QuizErrors {
   if (!settings.unlimitedAttempts && (!positiveNumber(settings.maxAttempts) || !Number.isSafeInteger(Number(settings.maxAttempts)))) {
     errors["quiz-max-attempts"] = "Enter a positive whole number of attempts.";
   }
-  if (!["highest", "average", "latest"].includes(settings.gradingMethod)) errors["quiz-grading-method"] = "Select a valid grading method.";
-  const from = settings.availableFrom ? localDateTime(settings.availableFrom) : undefined;
-  const until = settings.availableUntil ? localDateTime(settings.availableUntil) : undefined;
-  if (settings.availableFrom && from === undefined) errors["quiz-available-from"] = "Enter a valid local start date and time.";
-  if (settings.availableUntil && until === undefined) errors["quiz-available-until"] = "Enter a valid local end date and time.";
-  if (from !== undefined && until !== undefined && until <= from) errors["quiz-available-until"] = "The end must be after the start.";
+  if (includeLocalSettings) {
+    if (!["highest", "average", "latest"].includes(settings.gradingMethod)) errors["quiz-grading-method"] = "Select a valid grading method.";
+    const from = settings.availableFrom ? localDateTime(settings.availableFrom) : undefined;
+    const until = settings.availableUntil ? localDateTime(settings.availableUntil) : undefined;
+    if (settings.availableFrom && from === undefined) errors["quiz-available-from"] = "Enter a valid local start date and time.";
+    if (settings.availableUntil && until === undefined) errors["quiz-available-until"] = "Enter a valid local end date and time.";
+    if (from !== undefined && until !== undefined && until <= from) errors["quiz-available-until"] = "The end must be after the start.";
+  }
   if (!draft.questions.length) errors["quiz-questions"] = "Add at least one question.";
   for (const question of draft.questions) {
     for (const [field, message] of Object.entries(validateQuestionDraft(question))) {
@@ -219,8 +225,8 @@ export function validateQuizDraft(draft: InstructorQuizDraft): QuizErrors {
   return errors;
 }
 
-export function toSharedQuiz(draft: InstructorQuizDraft): Quiz | undefined {
-  if (Object.keys(validateQuizDraft(draft)).length) return undefined;
+export function toSharedQuiz(draft: InstructorQuizDraft, options?: QuizValidationOptions): Quiz | undefined {
+  if (Object.keys(validateQuizDraft(draft, options)).length) return undefined;
   // Placement, availability, attempts and grading stay in the local Instructor draft.
   return {
     id: draft.id,

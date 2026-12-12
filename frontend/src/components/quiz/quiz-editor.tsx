@@ -15,7 +15,6 @@ import {
   quizDraftsEqual,
   toSharedQuiz,
   validateQuizDraft,
-  type GradingMethod,
   type InstructorQuizDraft,
   type QuizErrors,
   type QuizSettingsDraft,
@@ -36,12 +35,6 @@ interface QuizEditorProps {
 type PendingAction = { kind: "close" | "reset" } | { kind: "remove"; questionId: string };
 
 const NOTICE = "This draft is stored in the current course editing session. Refreshing the page discards it.";
-const CONTROL_STYLE = "w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50";
-const GRADING_OPTIONS: { value: GradingMethod; label: string }[] = [
-  { value: "highest", label: "Highest Score" },
-  { value: "average", label: "Average Score" },
-  { value: "latest", label: "Latest Attempt" },
-];
 
 export function QuizEditor({ initialValue, placementLabel, onApply, onCheckpoint, onClose, onDirtyChange }: QuizEditorProps) {
   const [initialDraft, setInitialDraft] = React.useState(() => cloneQuizDraft(initialValue));
@@ -65,7 +58,7 @@ export function QuizEditor({ initialValue, placementLabel, onApply, onCheckpoint
   const closeButtonRef = React.useRef<HTMLButtonElement>(null);
   const addQuestionRef = React.useRef<HTMLButtonElement>(null);
   const isDirty = !quizDraftsEqual(draft, initialDraft);
-  const sharedPreview = preview ? toSharedQuiz(preview) : undefined;
+  const sharedPreview = preview ? toSharedQuiz(preview, { includeLocalSettings: false }) : undefined;
   const confirmationCopy = pendingAction?.kind === "reset"
     ? { title: "Reset quiz changes?", description: "Restore the last course draft.", action: "Reset Quiz Changes" }
     : pendingAction?.kind === "remove"
@@ -159,13 +152,13 @@ export function QuizEditor({ initialValue, placementLabel, onApply, onCheckpoint
   };
 
   const validate = () => {
-    const nextErrors = validateQuizDraft(draft);
+    const nextErrors = validateQuizDraft(draft, { includeLocalSettings: false });
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length === 0) return true;
     const fieldOrder = ["quiz-title", "quiz-questions", ...draft.questions.flatMap((question) => [
       `${question.id}-prompt`, `${question.id}-correct`,
       ...question.options.map((_, index) => `${question.id}-options-${index}`), `${question.id}-points`,
-    ]), "quiz-time-limit", "quiz-grading-method", "quiz-available-from", "quiz-available-until", "quiz-max-attempts"];
+    ]), "quiz-time-limit", "quiz-max-attempts"];
     const firstInvalid = fieldOrder.find((id) => Boolean(nextErrors[id]));
     const question = draft.questions.find((item) => firstInvalid?.startsWith(`${item.id}-`));
     if (question) select(question.id);
@@ -254,7 +247,7 @@ export function QuizEditor({ initialValue, placementLabel, onApply, onCheckpoint
           <Card className="quiz-editor__settings_01 rounded-[15px]">
             <CardHeader className="quiz-editor__settings-header_01">
               <h3 className="quiz-editor__section-title_02 font-display text-xl font-bold">Quiz Settings</h3>
-              <p className="quiz-editor__timezone_01 text-sm text-muted-foreground">Times use your browser&apos;s local timezone.</p>
+              <p className="text-sm text-muted-foreground">Time limit and attempts are saved with course changes.</p>
             </CardHeader>
             <CardContent className="quiz-editor__settings-fields_01 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="quiz-editor__time-limit_01 space-y-2">
@@ -263,30 +256,6 @@ export function QuizEditor({ initialValue, placementLabel, onApply, onCheckpoint
                   onChange={(event) => updateSetting("timeLimitMinutes", event.target.value)} aria-invalid={Boolean(errors["quiz-time-limit"])}
                   aria-describedby={errors["quiz-time-limit"] ? "quiz-time-limit-error" : undefined} className="quiz-editor__time-input_01" />
                 {errors["quiz-time-limit"] && <p id="quiz-time-limit-error" role="alert" className="quiz-editor__error_03 text-sm text-destructive">{errors["quiz-time-limit"]}</p>}
-              </div>
-              <div className="quiz-editor__grading_01 space-y-2">
-                <label htmlFor="quiz-grading-method" className="quiz-editor__label_03 block text-sm font-medium">Grading Method</label>
-                <select id="quiz-grading-method" value={draft.settings.gradingMethod}
-                  onChange={(event) => updateSetting("gradingMethod", event.target.value as GradingMethod)} aria-invalid={Boolean(errors["quiz-grading-method"])}
-                  aria-describedby={errors["quiz-grading-method"] ? "quiz-grading-method-error" : undefined}
-                  className={cn("quiz-editor__grading-select_01 h-10", CONTROL_STYLE)}>
-                  {GRADING_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-                {errors["quiz-grading-method"] && <p id="quiz-grading-method-error" role="alert" className="quiz-editor__error_04 text-sm text-destructive">{errors["quiz-grading-method"]}</p>}
-              </div>
-              <div className="quiz-editor__available-from_01 space-y-2">
-                <label htmlFor="quiz-available-from" className="quiz-editor__label_04 block text-sm font-medium">Available From (optional)</label>
-                <Input id="quiz-available-from" type="datetime-local" value={draft.settings.availableFrom}
-                  onChange={(event) => updateSetting("availableFrom", event.target.value)} aria-invalid={Boolean(errors["quiz-available-from"])}
-                  aria-describedby={errors["quiz-available-from"] ? "quiz-available-from-error" : undefined} className="quiz-editor__available-input_01" />
-                {errors["quiz-available-from"] && <p id="quiz-available-from-error" role="alert" className="quiz-editor__error_05 text-sm text-destructive">{errors["quiz-available-from"]}</p>}
-              </div>
-              <div className="quiz-editor__available-until_01 space-y-2">
-                <label htmlFor="quiz-available-until" className="quiz-editor__label_05 block text-sm font-medium">Available Until (optional)</label>
-                <Input id="quiz-available-until" type="datetime-local" value={draft.settings.availableUntil}
-                  onChange={(event) => updateSetting("availableUntil", event.target.value)} aria-invalid={Boolean(errors["quiz-available-until"])}
-                  aria-describedby={errors["quiz-available-until"] ? "quiz-available-until-error" : undefined} className="quiz-editor__available-input_02" />
-                {errors["quiz-available-until"] && <p id="quiz-available-until-error" role="alert" className="quiz-editor__error_06 text-sm text-destructive">{errors["quiz-available-until"]}</p>}
               </div>
               <label className="quiz-editor__unlimited_01 flex items-center gap-2 text-sm font-medium sm:col-span-2">
                 <input type="checkbox" checked={draft.settings.unlimitedAttempts}
@@ -328,10 +297,7 @@ export function QuizEditor({ initialValue, placementLabel, onApply, onCheckpoint
               <dl className="quiz-editor__preview-settings_01 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
                 <div className="quiz-editor__preview-setting_01"><dt className="quiz-editor__preview-label_01 font-medium">Placement</dt><dd className="quiz-editor__preview-value_01 break-words text-muted-foreground">{placementLabel}</dd></div>
                 <div className="quiz-editor__preview-setting_02"><dt className="quiz-editor__preview-label_02 font-medium">Time Limit</dt><dd className="quiz-editor__preview-value_02 text-muted-foreground">{sharedPreview.timeLimitMinutes ? `${sharedPreview.timeLimitMinutes} minutes` : "No limit"}</dd></div>
-                <div className="quiz-editor__preview-setting_03"><dt className="quiz-editor__preview-label_03 font-medium">Available From</dt><dd className="quiz-editor__preview-value_03 text-muted-foreground">{preview.settings.availableFrom || "Not scheduled"}</dd></div>
-                <div className="quiz-editor__preview-setting_04"><dt className="quiz-editor__preview-label_04 font-medium">Available Until</dt><dd className="quiz-editor__preview-value_04 text-muted-foreground">{preview.settings.availableUntil || "Not scheduled"}</dd></div>
                 <div className="quiz-editor__preview-setting_05"><dt className="quiz-editor__preview-label_05 font-medium">Attempts</dt><dd className="quiz-editor__preview-value_05 text-muted-foreground">{preview.settings.unlimitedAttempts ? "Unlimited" : Number(preview.settings.maxAttempts)}</dd></div>
-                <div className="quiz-editor__preview-setting_06"><dt className="quiz-editor__preview-label_06 font-medium">Grading Method</dt><dd className="quiz-editor__preview-value_06 text-muted-foreground">{GRADING_OPTIONS.find((option) => option.value === preview.settings.gradingMethod)?.label}</dd></div>
               </dl>
               <ol className="quiz-editor__preview-questions_01 space-y-4">
                 {preview.questions.map((question, index) => (
